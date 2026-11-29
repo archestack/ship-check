@@ -421,26 +421,57 @@ describe('session cookies', () => {
   const ruleFor = (code: string) => run(project({ 'src/auth.ts': code })).rules;
 
   it('flags a session or token cookie set without httpOnly, with or without options', () => {
-    assert.deepEqual(ruleFor("res.cookie('session', token);\n"), ['cookie/not-http-only']);
+    assert.deepEqual(ruleFor("res.cookie('session', token);\n"), [
+      'cookie/not-http-only',
+      'cookie/not-secure',
+    ]);
     assert.deepEqual(ruleFor("res.cookie('access_token', t, { secure: true, maxAge: 9 });\n"), [
       'cookie/not-http-only',
     ]);
-    assert.deepEqual(ruleFor("cookies().set('sb-auth', jwt, { httpOnly: false });\n"), [
-      'cookie/not-http-only',
-    ]);
-    assert.deepEqual(ruleFor("cookieStore.set({ name: 'session', value: id, path: '/' });\n"), [
-      'cookie/not-http-only',
-    ]);
+    assert.deepEqual(
+      ruleFor("cookies().set('sb-auth', jwt, { httpOnly: false, secure: true });\n"),
+      ['cookie/not-http-only'],
+    );
+    assert.deepEqual(
+      ruleFor("cookieStore.set({ name: 'session', value: id, path: '/', secure: true });\n"),
+      ['cookie/not-http-only'],
+    );
   });
 
-  it('leaves httpOnly cookies, other cookies and options it cannot read alone', () => {
+  it('flags a session cookie without the secure flag, or with secure: false', () => {
+    const [low] = run(
+      project({ 'src/a.ts': "res.cookie('session', t, { httpOnly: true, sameSite: 'lax' });\n" }),
+    ).findings;
+    assert.equal(low?.rule, 'cookie/not-secure');
+    assert.equal(low?.severity, 'low');
+    const [off] = run(
+      project({ 'src/a.ts': "res.cookie('session', t, { httpOnly: true, secure: false });\n" }),
+    ).findings;
+    assert.equal(off?.rule, 'cookie/not-secure');
+    assert.equal(off?.severity, 'medium');
+  });
+
+  it('leaves secure and httpOnly cookies, other cookies and options it cannot read alone', () => {
     assert.deepEqual(ruleFor("res.cookie('session', t, { httpOnly: true, secure: true });\n"), []);
+    assert.deepEqual(
+      ruleFor("res.cookie('session', t, { httpOnly: true, secure: isProd });\n"),
+      [],
+    );
+    assert.deepEqual(
+      ruleFor(
+        "res.cookie('session', t, { httpOnly: true, secure: process.env.NODE_ENV === 'production' });\n",
+      ),
+      [],
+    );
     assert.deepEqual(ruleFor("res.cookie('theme', 'dark');\n"), []);
     assert.deepEqual(ruleFor("cookies().set('session', t, options);\n"), []);
     assert.deepEqual(ruleFor("res.cookie('session', t, { ...base, maxAge: 9 });\n"), []);
-    assert.deepEqual(ruleFor("res.cookie('session', t, { httpOnly: !isDev });\n"), []);
     assert.deepEqual(
-      ruleFor("cookieStore.set({ name: 'session', value: id, httpOnly: true });\n"),
+      ruleFor("res.cookie('session', t, { httpOnly: !isDev, secure: true });\n"),
+      [],
+    );
+    assert.deepEqual(
+      ruleFor("cookieStore.set({ name: 'session', value: id, httpOnly: true, secure });\n"),
       [],
     );
     const tests = run(project({ 'src/auth.test.ts': "res.cookie('session', t);\n" }));
