@@ -65,18 +65,38 @@ export const cookies: Check = ({ files }) => {
       const objectForm = (parts[0] ?? '').startsWith('{');
       const options = objectForm ? parts[0] : parts[2];
       if (!objectForm && parts.length > 2 && !options?.startsWith('{')) continue;
-      if (/\bhttpOnly\s*:\s*true\b/.test(options ?? '')) continue;
-      if (/\bhttpOnly\b(?!\s*:)/.test(options ?? '')) continue; // shorthand: a variable
-      if (/\bhttpOnly\s*:\s*[^f\s]/.test(options ?? '')) continue; // an expression
-      findings.push({
-        rule: 'cookie/not-http-only',
-        severity: 'medium',
-        title: `Cookie "${name}" can be read by page scripts (no httpOnly)`,
-        file: file.path,
-        line: lineAt(file.text, call.index ?? 0),
-        why: 'One injected script or a compromised npm package can read the session cookie and send it away, and whoever holds it is logged in as that user.',
-        fix: 'Set httpOnly: true, secure: true and sameSite: "lax" on the cookie, and read the session on the server instead of from document.cookie.',
-      });
+      const line = lineAt(file.text, call.index ?? 0);
+      const opts = options ?? '';
+      const httpOnlyOk =
+        /\bhttpOnly\s*:\s*true\b/.test(opts) ||
+        /\bhttpOnly\b(?!\s*:)/.test(opts) || // shorthand: a variable
+        /\bhttpOnly\s*:\s*[^f\s]/.test(opts); // an expression
+      if (!httpOnlyOk) {
+        findings.push({
+          rule: 'cookie/not-http-only',
+          severity: 'medium',
+          title: `Cookie "${name}" can be read by page scripts (no httpOnly)`,
+          file: file.path,
+          line,
+          why: 'One injected script or a compromised npm package can read the session cookie and send it away, and whoever holds it is logged in as that user.',
+          fix: 'Set httpOnly: true, secure: true and sameSite: "lax" on the cookie, and read the session on the server instead of from document.cookie.',
+        });
+      }
+      // `secure: isProd` or a shorthand is a variable and is left alone; only `false` or no mention counts.
+      const secureOff = /\bsecure\s*:\s*false\b/.test(opts);
+      if (secureOff || !/\bsecure\b/.test(opts)) {
+        findings.push({
+          rule: 'cookie/not-secure',
+          severity: secureOff ? 'medium' : 'low',
+          title: secureOff
+            ? `Cookie "${name}" is sent over plain http (secure: false)`
+            : `Cookie "${name}" has no secure flag`,
+          file: file.path,
+          line,
+          why: 'Without the secure flag the browser also sends the session cookie over plain http, where anyone on the same Wi-Fi or network path can copy it and log in as that user.',
+          fix: 'Set secure: true (behind a proxy, also trust the proxy so the app knows the request was https), or secure: process.env.NODE_ENV === "production" if you develop over http.',
+        });
+      }
     }
   }
   return findings;
